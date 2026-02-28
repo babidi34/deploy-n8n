@@ -30,12 +30,14 @@
 
     n8n_backup_enable: true
     n8n_backup_dir: /var/backups/n8n
+    n8n_container_uid: "1000"
+    n8n_container_gid: "1000"
     n8n_backup_retention_days: 7
     n8n_backup_cron_hour: "3"
     n8n_backup_cron_minute: "15"
 
   tasks:
-    - name: Install system packages
+    - name: Install base system packages
       ansible.builtin.apt:
         update_cache: true
         name:
@@ -43,7 +45,6 @@
           - curl
           - gnupg
           - docker.io
-          - docker-compose-plugin
           - nginx
           - certbot
           - python3-certbot-nginx
@@ -51,6 +52,12 @@
           - fail2ban
           - unattended-upgrades
           - apt-listchanges
+        state: present
+      when: not n8n_skip_runtime
+
+    - name: Install docker-compose package
+      ansible.builtin.apt:
+        name: docker-compose
         state: present
       when: not n8n_skip_runtime
 
@@ -72,6 +79,15 @@
         - "{{ n8n_base_dir }}"
         - "{{ n8n_data_dir }}"
 
+    - name: Ensure n8n data dir ownership for container user
+      ansible.builtin.file:
+        path: "{{ n8n_data_dir }}"
+        state: directory
+        owner: "{{ n8n_container_uid }}"
+        group: "{{ n8n_container_gid }}"
+        mode: "0755"
+      when: not n8n_skip_runtime
+
     - name: Render .env for n8n
       ansible.builtin.template:
         src: templates/env.j2
@@ -86,7 +102,7 @@
 
     - name: Start n8n stack
       ansible.builtin.command:
-        cmd: docker compose up -d
+        cmd: docker-compose up -d
         chdir: "{{ n8n_base_dir }}"
       changed_when: false
       when: not n8n_skip_runtime
@@ -170,6 +186,7 @@
 
           [nginx-http-auth]
           enabled = true
+          logpath = /var/log/nginx/error.log
       when:
         - n8n_hardening_enable
         - n8n_fail2ban_enable
@@ -271,6 +288,10 @@
         - n8n_backup_enable
         - not n8n_skip_runtime
 
+    - name: Flush handlers before checks
+      ansible.builtin.meta: flush_handlers
+      when: not n8n_skip_runtime
+
     - name: Healthcheck n8n via nginx
       ansible.builtin.uri:
         url: "http://127.0.0.1"
@@ -295,10 +316,10 @@
     - name: Assert security headers are present
       ansible.builtin.assert:
         that:
-          - "'x-content-type-options' in n8n_headers"
-          - "'x-frame-options' in n8n_headers"
-          - "'referrer-policy' in n8n_headers"
-          - "'content-security-policy' in n8n_headers"
+          - "n8n_headers['x_content_type_options'] is defined"
+          - "n8n_headers['x_frame_options'] is defined"
+          - "n8n_headers['referrer_policy'] is defined"
+          - "n8n_headers['content_security_policy'] is defined"
       when: not n8n_skip_runtime
 
   handlers:
