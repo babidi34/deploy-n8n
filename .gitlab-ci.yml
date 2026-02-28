@@ -1,4 +1,6 @@
 ---
+image: python:3.11
+
 stages:
   - lint
   - test
@@ -8,9 +10,10 @@ variables:
   ANSIBLE_FORCE_COLOR: "true"
 
 before_script:
-  - python3 --version
-  - pip install --upgrade pip
-  - pip install ansible-core==2.16.14 ansible-lint yamllint molecule
+  - python --version
+  - python -m pip install --upgrade pip
+  - python -m pip install -r requirements.txt
+  - ansible-galaxy install -r requirements.yml --force
 
 lint:yaml:
   stage: lint
