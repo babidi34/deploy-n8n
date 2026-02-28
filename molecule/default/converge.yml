@@ -7,5 +7,5 @@
     n8n_skip_runtime: true
     n8n_base_dir: /tmp/n8n-molecule
     n8n_data_dir: /tmp/n8n-molecule/data
-    n8n_owner: openclaw
-    n8n_group: openclaw
+    n8n_owner: root
+    n8n_group: root
