@@ -18,9 +18,21 @@
     n8n_basic_auth_user: admin
     n8n_basic_auth_password: ChangeMe123!
     n8n_encryption_key: ChangeMeToARandomLongKey
+
+    n8n_owner: "{{ ansible_user_id }}"
+    n8n_group: "{{ ansible_user_id }}"
     n8n_skip_runtime: false
-    n8n_owner: root
-    n8n_group: root
+
+    n8n_hardening_enable: true
+    n8n_firewall_enable: true
+    n8n_fail2ban_enable: true
+    n8n_auto_updates_enable: true
+
+    n8n_backup_enable: true
+    n8n_backup_dir: /var/backups/n8n
+    n8n_backup_retention_days: 7
+    n8n_backup_cron_hour: "3"
+    n8n_backup_cron_minute: "15"
 
   tasks:
     - name: Install system packages
@@ -35,6 +47,10 @@
           - nginx
           - certbot
           - python3-certbot-nginx
+          - ufw
+          - fail2ban
+          - unattended-upgrades
+          - apt-listchanges
         state: present
       when: not n8n_skip_runtime
 
@@ -114,6 +130,147 @@
       changed_when: certbot_result.rc == 0
       failed_when: false
 
+    - name: Configure unattended upgrades
+      ansible.builtin.copy:
+        dest: /etc/apt/apt.conf.d/20auto-upgrades
+        mode: "0644"
+        content: |
+          APT::Periodic::Update-Package-Lists "1";
+          APT::Periodic::Unattended-Upgrade "1";
+      when:
+        - n8n_hardening_enable
+        - n8n_auto_updates_enable
+        - not n8n_skip_runtime
+
+    - name: Enable unattended-upgrades service
+      ansible.builtin.service:
+        name: unattended-upgrades
+        enabled: true
+        state: started
+      when:
+        - n8n_hardening_enable
+        - n8n_auto_updates_enable
+        - not n8n_skip_runtime
+
+    - name: Configure fail2ban jail.local
+      ansible.builtin.copy:
+        dest: /etc/fail2ban/jail.local
+        mode: "0644"
+        content: |
+          [DEFAULT]
+          banaction = iptables-multiport
+          findtime = 10m
+          bantime = 1h
+          maxretry = 5
+
+          [sshd]
+          enabled = true
+          port = ssh
+          logpath = %(sshd_log)s
+
+          [nginx-http-auth]
+          enabled = true
+      when:
+        - n8n_hardening_enable
+        - n8n_fail2ban_enable
+        - not n8n_skip_runtime
+      notify: Restart fail2ban
+
+    - name: Ensure fail2ban is enabled
+      ansible.builtin.service:
+        name: fail2ban
+        state: started
+        enabled: true
+      when:
+        - n8n_hardening_enable
+        - n8n_fail2ban_enable
+        - not n8n_skip_runtime
+
+    - name: Allow OpenSSH in UFW
+      community.general.ufw:
+        rule: allow
+        name: OpenSSH
+      when:
+        - n8n_hardening_enable
+        - n8n_firewall_enable
+        - not n8n_skip_runtime
+
+    - name: Allow HTTP in UFW
+      community.general.ufw:
+        rule: allow
+        port: "80"
+        proto: tcp
+      when:
+        - n8n_hardening_enable
+        - n8n_firewall_enable
+        - not n8n_skip_runtime
+
+    - name: Allow HTTPS in UFW
+      community.general.ufw:
+        rule: allow
+        port: "443"
+        proto: tcp
+      when:
+        - n8n_hardening_enable
+        - n8n_firewall_enable
+        - not n8n_skip_runtime
+
+    - name: Enable UFW with default deny incoming
+      community.general.ufw:
+        state: enabled
+        policy: deny
+        direction: incoming
+      when:
+        - n8n_hardening_enable
+        - n8n_firewall_enable
+        - not n8n_skip_runtime
+
+    - name: Create backup directory
+      ansible.builtin.file:
+        path: "{{ n8n_backup_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0750"
+      when:
+        - n8n_backup_enable
+        - not n8n_skip_runtime
+
+    - name: Install backup script
+      ansible.builtin.copy:
+        dest: /usr/local/bin/backup-n8n.sh
+        mode: "0750"
+        owner: root
+        group: root
+        content: |
+          #!/usr/bin/env bash
+          set -euo pipefail
+
+          BACKUP_DIR="{{ n8n_backup_dir }}"
+          DATE="$(date +%F-%H%M%S)"
+          mkdir -p "$BACKUP_DIR"
+
+          tar -czf "$BACKUP_DIR/n8n-$DATE.tar.gz" \
+            "{{ n8n_data_dir }}" \
+            "{{ n8n_base_dir }}/.env" \
+            "{{ n8n_base_dir }}/docker-compose.yml"
+
+          find "$BACKUP_DIR" -type f -name 'n8n-*.tar.gz' -mtime +{{ n8n_backup_retention_days }} -delete
+      when:
+        - n8n_backup_enable
+        - not n8n_skip_runtime
+
+    - name: Configure daily backup cron
+      ansible.builtin.cron:
+        name: "n8n daily backup"
+        user: root
+        minute: "{{ n8n_backup_cron_minute }}"
+        hour: "{{ n8n_backup_cron_hour }}"
+        job: "/usr/local/bin/backup-n8n.sh"
+      when:
+        - n8n_backup_enable
+        - not n8n_skip_runtime
+
     - name: Healthcheck n8n via nginx
       ansible.builtin.uri:
         url: "http://127.0.0.1"
@@ -126,9 +283,33 @@
       until: n8n_health.status in [200, 301, 302, 401]
       when: not n8n_skip_runtime
 
+    - name: Check security headers from nginx
+      ansible.builtin.uri:
+        url: "http://127.0.0.1"
+        method: GET
+        return_content: false
+        status_code: [200, 301, 302, 401]
+      register: n8n_headers
+      when: not n8n_skip_runtime
+
+    - name: Assert security headers are present
+      ansible.builtin.assert:
+        that:
+          - "'x-content-type-options' in n8n_headers"
+          - "'x-frame-options' in n8n_headers"
+          - "'referrer-policy' in n8n_headers"
+          - "'content-security-policy' in n8n_headers"
+      when: not n8n_skip_runtime
+
   handlers:
     - name: Reload nginx
       ansible.builtin.service:
         name: nginx
         state: reloaded
+      when: not n8n_skip_runtime
+
+    - name: Restart fail2ban
+      ansible.builtin.service:
+        name: fail2ban
+        state: restarted
       when: not n8n_skip_runtime
