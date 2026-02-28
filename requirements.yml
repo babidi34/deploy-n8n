@@ -1,0 +1,9 @@
+---
+roles:
+  - name: docker
+    src: https://github.com/geerlingguy/ansible-role-docker.git
+    scm: git
+    version: 316eb7eac81f9abdc07eb9c2024dc1f59f2d0e4a
+  - name: deploy-docker-compose
+    src: https://gitlab.com/babidi34/ansible-role-docker-compose.git
+    scm: git

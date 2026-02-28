@@ -1,0 +1,20 @@
+---
+- name: Verify
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Check docker compose file exists
+      ansible.builtin.stat:
+        path: /tmp/n8n-molecule/docker-compose.yml
+      register: compose_file
+
+    - name: Check env file exists
+      ansible.builtin.stat:
+        path: /tmp/n8n-molecule/.env
+      register: env_file
+
+    - name: Assert rendered files
+      ansible.builtin.assert:
+        that:
+          - compose_file.stat.exists
+          - env_file.stat.exists

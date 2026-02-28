@@ -1,0 +1,29 @@
+---
+stages:
+  - lint
+  - test
+
+variables:
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  ANSIBLE_FORCE_COLOR: "true"
+
+before_script:
+  - python3 --version
+  - pip install --upgrade pip
+  - pip install ansible-core==2.16.14 ansible-lint yamllint molecule
+
+lint:yaml:
+  stage: lint
+  script:
+    - yamllint .
+
+lint:ansible:
+  stage: lint
+  script:
+    - ansible-lint deploy_n8n.yml
+    - ansible-playbook -i 'localhost,' -c local deploy_n8n.yml --syntax-check
+
+test:molecule:
+  stage: test
+  script:
+    - molecule test -s default

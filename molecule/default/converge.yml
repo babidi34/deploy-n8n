@@ -1,0 +1,11 @@
+---
+- import_playbook: ../../deploy_n8n.yml
+  vars:
+    n8n_domain: n8n.test.local
+    n8n_email: admin@example.com
+    n8n_enable_tls: false
+    n8n_skip_runtime: true
+    n8n_base_dir: /tmp/n8n-molecule
+    n8n_data_dir: /tmp/n8n-molecule/data
+    n8n_owner: openclaw
+    n8n_group: openclaw
