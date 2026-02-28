@@ -1,22 +1,31 @@
 # deploy-n8n
 
-Déploiement **n8n + Nginx** avec Ansible, orienté débutant, avec baseline sécurité.
+Deploy n8n on your VPS in minutes with a clean, production-oriented Ansible setup.
 
-## Ce que fait le playbook
-- installe Docker + Compose plugin
-- déploie n8n en conteneur
-- configure Nginx reverse proxy
-- option TLS Let's Encrypt
-- active un hardening de base :
-  - firewall UFW (SSH + 80 + 443)
-  - fail2ban (sshd + nginx-http-auth)
-  - unattended-upgrades
-  - backups quotidiens (`/var/backups/n8n`)
-  - headers sécurité Nginx
+This repository is designed for users who want a **simple, reliable, copy/paste deployment flow** without having to build everything from scratch.
+
+## Why this repo
+
+- Fast setup for self-hosted n8n
+- Uses a reusable public role: `ansible-role-n8n`
+- Secure-by-default options (TLS, firewall, fail2ban, backups, auto-updates)
+- Beginner-friendly commands and clear verification steps
 
 ---
 
-## 1) Installer les prérequis sur ta machine de contrôle
+## What you get
+
+- `deploy_n8n.yml`: deployment playbook
+- `inventory.ini.example`: host inventory example
+- `requirements.yml`: installs role + required Ansible collections
+- `README.md`: step-by-step user guide
+
+Role source:
+- https://gitlab.com/babidi34/ansible-role-n8n
+
+---
+
+## 1) Prerequisites (control machine)
 
 ### Debian / Ubuntu
 ```bash
@@ -31,7 +40,7 @@ sudo dnf install -y git python3 python3-pip openssh-clients
 
 ---
 
-## 2) Récupérer le repo + installer Ansible
+## 2) Install project dependencies
 
 ```bash
 git clone https://gitlab.com/babidi34/deploy-n8n.git
@@ -47,77 +56,69 @@ ansible-galaxy install -r requirements.yml --force
 
 ---
 
-## 3) Préparer l’inventaire
+## 3) Configure your target server
 
 ```bash
 cp inventory.ini.example inventory.ini
 ```
 
-Exemple :
+Example:
 ```ini
 [n8n]
-mon-vps ansible_host=1.2.3.4 ansible_user=debian ansible_port=22
+my-vps ansible_host=1.2.3.4 ansible_user=debian ansible_port=22
 ```
 
 ---
 
-## 4) Déployer
+## 4) Deploy n8n
 
-### Option A — test rapide (HTTP)
+### Quick test (HTTP)
 ```bash
 ansible-playbook -i inventory.ini deploy_n8n.yml \
-  -e n8n_domain=n8n.mondomaine.tld \
-  -e n8n_timezone=Europe/Paris \
+  -e n8n_domain=n8n.yourdomain.tld \
   -e n8n_enable_tls=false \
-  -e n8n_basic_auth_user=admin \
-  -e n8n_basic_auth_password='ChangeMeNow!123' \
+  -e n8n_owner_email='admin@yourdomain.tld' \
+  -e n8n_owner_first_name='Admin' \
+  -e n8n_owner_last_name='User' \
+  -e n8n_owner_password='ChangeMeNow!123' \
   -e n8n_encryption_key='ChangeMeToALongRandomSecret'
 ```
 
-### Option B — prod recommandée (HTTPS + hardening)
+### Recommended production deployment (HTTPS + hardening)
 ```bash
 ansible-playbook -i inventory.ini deploy_n8n.yml \
-  -e n8n_domain=n8n.mondomaine.tld \
-  -e n8n_email=admin@mondomaine.tld \
-  -e n8n_timezone=Europe/Paris \
+  -e n8n_domain=n8n.yourdomain.tld \
+  -e n8n_email=admin@yourdomain.tld \
   -e n8n_enable_tls=true \
   -e n8n_hardening_enable=true \
   -e n8n_firewall_enable=true \
   -e n8n_fail2ban_enable=true \
   -e n8n_auto_updates_enable=true \
   -e n8n_backup_enable=true \
-  -e n8n_basic_auth_user=admin \
-  -e n8n_basic_auth_password='ChangeMeNow!123' \
+  -e n8n_owner_email='admin@yourdomain.tld' \
+  -e n8n_owner_first_name='Admin' \
+  -e n8n_owner_last_name='User' \
+  -e n8n_owner_password='ChangeMeNow!123' \
   -e n8n_encryption_key='ChangeMeToALongRandomSecret'
 ```
 
 ---
 
-## 5) Vérifier
-- HTTP : `http://n8n.mondomaine.tld`
-- HTTPS : `https://n8n.mondomaine.tld`
-- backup script : `/usr/local/bin/backup-n8n.sh`
-- backup files : `/var/backups/n8n`
+## 5) Post-deployment checks
 
----
-
-## Variables utiles
-- `n8n_domain` (obligatoire)
-- `n8n_email` (obligatoire si TLS)
-- `n8n_enable_tls` (`true`/`false`)
-- `n8n_basic_auth_user` / `n8n_basic_auth_password`
-- `n8n_encryption_key` (obligatoire en prod)
-- `n8n_hardening_enable` (`true`/`false`)
-- `n8n_backup_retention_days` (défaut `7`)
-- `n8n_backup_cron_hour` / `n8n_backup_cron_minute`
-
----
-
-## Tests
 ```bash
-source .venv/bin/activate
-yamllint .
-ansible-lint deploy_n8n.yml
-ansible-playbook -i 'localhost,' -c local deploy_n8n.yml --syntax-check
-molecule test -s default
+curl -I -H 'Host: n8n.yourdomain.tld' http://127.0.0.1
+sudo docker ps
+sudo ufw status || sudo firewall-cmd --list-all
+sudo fail2ban-client status
+sudo crontab -l | grep backup-n8n
 ```
+
+---
+
+## Security notes
+
+- Use a strong `n8n_owner_password`
+- Always set a strong `n8n_encryption_key`
+- Keep `n8n_enable_tls=true` in production
+- Never commit secrets into Git
